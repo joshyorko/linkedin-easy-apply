@@ -1,43 +1,109 @@
-name: ARM64 application image artifact
+name: Publish fixed ARM64 application image
 
 on:
-  pull_request:
-    paths: [".github/workflows/application-image.yml"]
   workflow_dispatch:
+    inputs:
+      confirm_publication:
+        description: Type PUBLISH_FIXED_SOURCE to publish the reviewed fixed application source to the existing private package.
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: application-image-${{ github.ref }}
-  cancel-in-progress: true
+  group: easy-apply-private-image
+  cancel-in-progress: false
 
 jobs:
-  build:
-    # Both canonical archives exceed the approved consumer limit. No further builds
-    # until a separately reviewed delivery contract replaces archive publication.
-    if: ${{ false }}
+  publish:
+    # Dispatching this workflow on a feature branch can never publish an image.
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm_publication == 'PUBLISH_FIXED_SOURCE' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
+    environment: easy-apply-private-image
+    permissions:
+      contents: read
+      packages: write
     env:
       SOURCE_REVISION: 2bcca19b0eff40bdd14808fbb1e951fb126184ba
-      WORKFLOW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      WORKFLOW_REVISION: ${{ github.sha }}
+      IMAGE: ghcr.io/joshyorko/linkedin-easy-apply
+      IMAGE_TAG: source-2bcca19b0eff40bdd14808fbb1e951fb126184ba-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 2bcca19b0eff40bdd14808fbb1e951fb126184ba
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Build fixed public application source only
+      - name: Require explicit publication approval and verify exact source
+        shell: bash
+        env:
+          CONFIRM_PUBLICATION: ${{ inputs.confirm_publication }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = refs/heads/main
+          test "${CONFIRM_PUBLICATION}" = PUBLISH_FIXED_SOURCE
+          git checkout --detach "${SOURCE_REVISION}"
+          test "$(git rev-parse HEAD)" = "${SOURCE_REVISION}"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = aarch64
+          git show "${WORKFLOW_REVISION}:.github/workflows/application-image.yml" \
+            > "${RUNNER_TEMP}/application-image-workflow.yml"
+      - name: Verify existing private package and repository grant
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "linkedin-easy-apply-image-publisher",
+          }
+          base = "https://api.github.com/user/packages/container/linkedin-easy-apply"
+
+          def get(path):
+              request = urllib.request.Request(base + path, headers=headers)
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return json.load(response)
+              except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
+                  raise SystemExit(
+                      "Required existing GHCR package metadata is unavailable; no image was published. "
+                      "Provision package read/write access and retry after review."
+                  ) from error
+
+          package = get("")
+          if package.get("package_type") != "container" or package.get("visibility") != "private":
+              raise SystemExit("Expected existing private container package; refusing to create or change visibility.")
+          repositories = get("/repositories")
+          allowed = {
+              item.get("full_name") or item.get("name")
+              for item in repositories
+              if isinstance(item, dict)
+          }
+          if os.environ["GITHUB_REPOSITORY"] not in allowed:
+              raise SystemExit("The application repository lacks an explicit package grant; refusing publication.")
+          print("Existing private package and repository access grant verified.")
+          PY
+      - name: Build exact native ARM64 application image
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = aarch64
-          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
-          test -z "$(git status --porcelain)"
-          docker build --file qualification/Dockerfile --target application \
-            --label "org.opencontainers.image.revision=$SOURCE_REVISION" \
-            --tag "easy-apply-application:$SOURCE_REVISION" .
-      - name: Verify packaged source and record immutable provenance
+          docker build --platform linux/arm64 --file qualification/Dockerfile \
+            --target application \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${SOURCE_REVISION}" \
+            --tag "${IMAGE}:${IMAGE_TAG}" .
+      - name: Verify image contents and create private publisher session
         shell: bash
         run: |
           set -euo pipefail
@@ -49,9 +115,10 @@ jobs:
                   return hashlib.file_digest(stream, 'sha256').hexdigest()
 
           revision = os.environ['SOURCE_REVISION']
-          image = 'easy-apply-application:' + revision
+          image = os.environ['IMAGE'] + ':' + os.environ['IMAGE_TAG']
           inspected = json.loads(subprocess.check_output(['docker', 'image', 'inspect', image]))[0]
           assert inspected['Architecture'] == 'arm64'
+          assert inspected['Os'] == 'linux'
           assert inspected['Config']['Labels']['org.opencontainers.image.revision'] == revision
           names = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
           source = {}
@@ -77,38 +144,86 @@ jobs:
           output.mkdir()
           (output / 'image-inspect.json').write_text(json.dumps(inspected, indent=2) + '\n')
           receipt = {
-              'source_revision': revision, 'workflow_revision': os.environ['WORKFLOW_REVISION'],
-              'repository': os.environ['GITHUB_REPOSITORY'], 'run_id': os.environ['GITHUB_RUN_ID'],
-              'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'image_id': inspected['Id'],
-              'architecture': inspected['Architecture'], 'checkout_source_sha256': source,
-              'packaged_source_sha256': packaged, 'startup_sha256': startup,
-              'qualification': 'build and packaged-source verification only; no deployment or peer acceptance'
+              'source_revision': revision,
+              'workflow_revision': os.environ['WORKFLOW_REVISION'],
+              'workflow_sha256': digest(pathlib.Path(os.environ['RUNNER_TEMP']) / 'application-image-workflow.yml'),
+              'repository': os.environ['GITHUB_REPOSITORY'],
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'image_repository': os.environ['IMAGE'],
+              'image_tag': os.environ['IMAGE_TAG'],
+              'image_id': inspected['Id'],
+              'config_digest': inspected['Id'],
+              'dockerfile_sha256': source['qualification/Dockerfile'],
+              'platform': 'linux/arm64',
+              'checkout_source_sha256': source,
+              'packaged_source_sha256': packaged,
+              'startup_sha256': startup,
+              'qualification': 'fixed-source native ARM64 build and packaged-source verification; no deployment or peer acceptance'
           }
           (output / 'provenance.json').write_text(json.dumps(receipt, indent=2) + '\n')
           PY
-      - name: Export bounded canonical image archive
+      - name: Publish to the existing private package
+        id: publish
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          docker save "easy-apply-application:$SOURCE_REVISION" | xz -6 --threads=2 > "$RUNNER_TEMP/application-image/image.tar.xz"
+          docker_config="$(mktemp -d)"
+          trap 'rm -rf "$docker_config"' EXIT
+          export DOCKER_CONFIG="$docker_config"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GH_TOKEN
+          push_log="${RUNNER_TEMP}/image-push.log"
+          docker push "${IMAGE}:${IMAGE_TAG}" | tee "$push_log"
+          digest="$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$push_log" | tail -n1)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          rm -f "$push_log"
+      - name: Read back and verify immutable registry manifest
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker_config="$(mktemp -d)"
+          trap 'rm -rf "$docker_config"' EXIT
+          export DOCKER_CONFIG="$docker_config"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GH_TOKEN
+          reference="${IMAGE}@${PUBLISHED_DIGEST}"
+          docker buildx imagetools inspect --raw "$reference" \
+            > "${RUNNER_TEMP}/application-image/registry-manifest.json"
           python3 - <<'PY'
           import hashlib, json, os, pathlib
-          output = pathlib.Path(os.environ['RUNNER_TEMP']) / 'application-image'
-          archive = output / 'image.tar.xz'
-          # Leave headroom for ZIP metadata below the supported 512 MiB limit.
-          assert archive.stat().st_size < 500_000_000, f'Image archive is {archive.stat().st_size} bytes; exceeds supported download size'
-          path = output / 'provenance.json'
-          receipt = json.loads(path.read_text())
-          with archive.open('rb') as stream:
-              checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
-          receipt.update(archive_format='docker-save+xz', archive_sha256=checksum,
-                         archive_bytes=archive.stat().st_size)
-          path.write_text(json.dumps(receipt, indent=2) + '\n')
+
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'application-image'
+          manifest_path = root / 'registry-manifest.json'
+          manifest = json.loads(manifest_path.read_text())
+          receipt_path = root / 'provenance.json'
+          receipt = json.loads(receipt_path.read_text())
+          expected = os.environ['PUBLISHED_DIGEST']
+          actual = 'sha256:' + hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+          if actual != expected:
+              raise SystemExit('Registry manifest digest did not match the pushed digest.')
+          if manifest.get('config', {}).get('digest') != receipt['config_digest']:
+              raise SystemExit('Registry manifest config digest did not match the verified ARM64 image.')
+          receipt.update(
+              manifest_digest=actual,
+              immutable_image=receipt['image_repository'] + '@' + actual,
+              manifest_media_type=manifest.get('mediaType'),
+              qualification='published immutable ARM64 image; packaged source, manifest and config digest verified; target deployment and peer acceptance not run',
+          )
+          receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Upload immutable provenance only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: application-arm64-2bcca19b-${{ github.run_id }}-${{ github.run_attempt }}
+          name: application-arm64-provenance-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/application-image/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 14
           compression-level: 0
