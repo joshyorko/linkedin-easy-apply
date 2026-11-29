@@ -1,7 +1,8 @@
 # Private manual sign-in
 
-Status: synthetic ARM64 qualification passed; real sign-in is **not yet accepted**.
-The running service currently reserves the profile, so the action deliberately
+Status: the deployed ARM64 image/source/OCI pins and Chromium executable were
+verified on Pi5-02 on 2026-11-29; real sign-in is **not yet accepted**.
+A running Easy Apply service reserves the profile, so the action deliberately
 refuses to open it. No service was stopped, no account was used, and no application
 was submitted during qualification.
 
