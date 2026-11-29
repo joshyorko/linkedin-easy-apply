@@ -17,9 +17,9 @@ import time
 import urllib.request
 
 # Docker config ID and OCI manifest digest are different immutable identities.
-IMAGE = "sha256:ad9d6c3b624aff81cd34a4504429716f06d35d669ebc14b045348a74ddc9338e"
-OCI_DIGEST = "sha256:482bb62e909495b58a6b5be6be387f8299db1983570fb6ccf92017746c1763e1"
-SOURCE = "2bcca19b0eff40bdd14808fbb1e951fb126184ba"
+IMAGE = "sha256:33a0edde3de8ecdf5764d8077e398fe8f8e2bdbf01d558e44e065e4099337f68"
+OCI_DIGEST = "sha256:b65ffbe5245c3cb2e7863d0c7fd43fe1c889c1042bdd97022ebdf762cbf37f71"
+SOURCE = "5a4eaa63b147277407f93caaa12ad54dbdff5136"
 CHROME = "/var/lib/easy-apply/home/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome"
 PORT = 6088
 VOLUME = "easy-apply-private_state"
