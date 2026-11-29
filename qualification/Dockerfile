@@ -26,6 +26,7 @@ FROM runtime-base AS application
 COPY --chown=10001:10001 package.yaml /opt/application/package.yaml
 COPY --chown=10001:10001 src /opt/application/src
 COPY --chmod=0755 deployment/start.sh /usr/local/bin/start-easy-apply
+COPY --chmod=0755 deployment/private_mcp_unix.py /usr/local/bin/private-mcp-unix
 ENV HOME=/var/lib/easy-apply/home \
     ACTIONS_HOME=/var/lib/easy-apply/home/.actions \
     SEMA4AI_HOME=/var/lib/easy-apply/home/.actions \

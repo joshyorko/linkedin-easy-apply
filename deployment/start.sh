@@ -12,7 +12,7 @@ if [ -z "$key" ] || [ "$key" = None ]; then
     exit 1
 fi
 
-exec action-server start \
+set -- action-server start \
     --address 127.0.0.1 \
     --port "${ACTION_SERVER_PORT:-8080}" \
     --dir /opt/application \
@@ -20,3 +20,9 @@ exec action-server start \
     --actions-sync=true \
     --min-processes 1 --max-processes 1 \
     --api-key "$key"
+
+case "${EASY_APPLY_PRIVATE_MCP_UNIX_ENABLED:-0}" in
+    0) exec "$@" ;;
+    1) exec python /usr/local/bin/private-mcp-unix "$@" ;;
+    *) echo 'Invalid private MCP opt-in' >&2; exit 1 ;;
+esac
