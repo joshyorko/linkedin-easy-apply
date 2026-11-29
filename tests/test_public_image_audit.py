@@ -261,3 +261,24 @@ def test_docker29_wrong_index_rejected(tmp_path):
     archive.write_bytes(tar_bytes(files))
     with tarfile.open(archive) as image, pytest.raises(audit.UnsafeImage, match='index/inspection mismatch'):
         audit.verify_identity(image, entry, expected, config)
+
+def test_public_source_build_does_not_gate_on_vendor_signature_or_sample_db(tmp_path):
+    path, expected = image(tmp_path, [{'usr/lib/vendor/example.so': b'ghp_' + b'V' * 36,
+                                     'usr/share/vendor/sample.db': b'SQLite format 3\x00'}])
+    with pytest.raises(audit.UnsafeImage):
+        audit.audit(path, expected, HASHES, TEST_SOURCE)
+    receipt = audit.audit(path, expected, HASHES, TEST_SOURCE, public_source_build=True)
+    assert receipt['verdict'] == 'passed' and receipt['vendor_content_scan'] is False
+
+
+@pytest.mark.parametrize('path,data', [
+    ('opt/application/src/extra.py', b'ghp_' + b'Z' * 36),
+    ('tmp/old.txt', b'ghp_' + b'Z' * 36),
+    ('var/lib/easy-apply/datadir/private.db', b'SQLite format 3\x00'),
+    ('usr/lib/vendor/.ssh/id_rsa', b'private'),
+    ('var/lib/easy-apply/home/.actions/runtime-api-key', b'private'),
+])
+def test_source_build_still_rejects_application_secrets_and_private_state(tmp_path, path, data):
+    archive, expected = image(tmp_path, [{path: data}])
+    with pytest.raises(audit.UnsafeImage):
+        audit.audit(archive, expected, HASHES, TEST_SOURCE, public_source_build=True)
