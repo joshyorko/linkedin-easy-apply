@@ -8,7 +8,7 @@ from pathlib import Path
 def test_four_public_actions_have_runtime_collectable_schemas(tmp_path):
     source = Path(__file__).parents[1] / "src"
     result = subprocess.run(
-        [sys.executable, "-m", "actions", "list", str(source / "linkedin/server_actions")],
+        [sys.executable, "-m", "actions", "list", str(source)],
         env={"HOME": str(tmp_path), "PYTHONPATH": str(source),
              "PYTHON_DOTENV_DISABLED": "1", "DATABASE_TYPE": "sqlite",
              "SQLITE_PATH": str(tmp_path / "unused.sqlite")},
@@ -16,6 +16,10 @@ def test_four_public_actions_have_runtime_collectable_schemas(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     actions = json.loads(result.stdout)
+    expected = set(json.loads((source.parent / "qualification/native-tool-names.json").read_text()))
+    canvas = {"canvas_" + suffix for suffix in ("apply", "create", "get", "inspect", "open", "preview", "release")}
+    assert len(expected) == 36
+    assert {action["name"] for action in actions} == expected - canvas
     assert {"query_database", "get_project_file", "list_project_files"}.isdisjoint(
         action["name"] for action in actions
     )
