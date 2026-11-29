@@ -1,0 +1,170 @@
+name: Publish qualified ARM64 application image
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_revision:
+        description: 'Reviewed main ancestor SHA; empty uses this workflow commit'
+        required: false
+        default: ''
+        type: string
+  pull_request:
+    paths: ['.github/workflows/publish-image.yml', 'scripts/audit_public_image.py', 'tests/test_public_image_audit.py']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: easy-apply-public-image
+  cancel-in-progress: false
+
+jobs:
+  audit-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.11'
+      - run: python -m pip install pytest==8.3.5
+      - run: python -m pytest tests/test_public_image_audit.py -q
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      checks: read
+    env:
+      APP_SOURCE: ${{ inputs.source_revision || github.sha }}
+      IMAGE: ghcr.io/joshyorko/linkedin-easy-apply
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: workflow-source
+          persist-credentials: false
+      - name: Validate explicit source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$APP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.APP_SOURCE }}
+          path: app-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require qualified trusted main ancestry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C app-source merge-base --is-ancestor "$APP_SOURCE" "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$APP_SOURCE/check-runs?per_page=100" > "$RUNNER_TEMP/source-checks.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          runs = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'source-checks.json').read_text())['check_runs']
+          for name in ('Offline (ubuntu-24.04)', 'Offline (ubuntu-24.04-arm)', 'Native ARM64 fixture'):
+              matches = [item for item in runs if item['name'] == name]
+              assert matches, 'Missing source qualification check: ' + name
+              latest = max(matches, key=lambda item: item['id'])
+              assert latest['status'] == 'completed' and latest['conclusion'] == 'success', 'Source qualification is not green: ' + name
+          PY
+      - name: Verify existing public package visibility before any writer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api users/joshyorko/packages/container/linkedin-easy-apply > "$RUNNER_TEMP/package.json" || {
+            echo '::error::Package metadata denied. At https://github.com/users/joshyorko/packages/container/linkedin-easy-apply/settings use Manage Actions access to add joshyorko/linkedin-easy-apply with Write. Public pull does not grant publication.'
+            exit 1
+          }
+          python3 - <<'PY'
+          import json, os, pathlib
+          package = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'package.json').read_text())
+          assert package['visibility'] == 'public', 'Existing package is not public; no visibility change authorized'
+          PY
+      - name: Build exact qualified application source
+        working-directory: app-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse HEAD)" = "$APP_SOURCE"
+          test -z "$(git status --porcelain)"
+          git archive --format=tar "$APP_SOURCE" | docker build --file qualification/Dockerfile --target application \
+            --label "org.opencontainers.image.source=https://github.com/joshyorko/linkedin-easy-apply" \
+            --label "org.opencontainers.image.revision=$APP_SOURCE" --tag easy-apply:qualified -
+      - name: Verify source-built image identity and application secret/state boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker image inspect easy-apply:qualified > "$RUNNER_TEMP/image-inspect.json"
+          docker save easy-apply:qualified > "$RUNNER_TEMP/image.tar"
+          python workflow-source/scripts/audit_public_image.py \
+            --archive "$RUNNER_TEMP/image.tar" --inspect "$RUNNER_TEMP/image-inspect.json" \
+            --source app-source --expected-source "$APP_SOURCE" --public-source-build --receipt "$RUNNER_TEMP/audit.json"
+      - name: Publish audited image and verify anonymous immutable readback
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/publisher-auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -rf "$DOCKER_CONFIG" "$RUNNER_TEMP/image.tar"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          tag="$IMAGE:source-$APP_SOURCE-run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag easy-apply:qualified "$tag"
+          docker push "$tag" > "$RUNNER_TEMP/push.log" 2>&1 || {
+            echo '::error::Registry push denied or failed. Package owner must verify this repository has Write under Manage Actions access at https://github.com/users/joshyorko/packages/container/linkedin-easy-apply/settings. See private push diagnostic on runner; no token output.'
+            exit 1
+          }
+          digest=$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
+          test -n "$digest"
+          unset GHCR_TOKEN
+          rm -rf "$DOCKER_CONFIG"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          docker pull "$IMAGE@$digest"
+          docker image inspect "$IMAGE@$digest" > "$RUNNER_TEMP/pulled-inspect.json"
+          docker manifest inspect "$IMAGE@$digest" > "$RUNNER_TEMP/manifest.json"
+          export PUBLISHED_DIGEST="$digest"
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          audit = json.loads((root / 'audit.json').read_text())
+          pulled = json.loads((root / 'pulled-inspect.json').read_text())[0]
+          manifest = json.loads((root / 'manifest.json').read_text())
+          assert manifest['config']['digest'] == audit['config_digest']
+          assert os.environ['IMAGE'] + '@' + os.environ['PUBLISHED_DIGEST'] in pulled['RepoDigests']
+          assert pulled['Id'] == audit['image_id']
+          assert pulled['Architecture'] == 'arm64' and pulled['Os'] == 'linux'
+          labels = pulled['Config']['Labels']
+          assert labels['org.opencontainers.image.revision'] == os.environ['APP_SOURCE']
+          assert labels['org.opencontainers.image.source'] == 'https://github.com/joshyorko/linkedin-easy-apply'
+          audit.update(source_repository='joshyorko/linkedin-easy-apply',
+                       image_config_digest=audit['config_digest'], workflow_run_id=os.environ['GITHUB_RUN_ID'],
+                       workflow_run_attempt=os.environ['GITHUB_RUN_ATTEMPT'],
+                       workflow_revision=os.environ['GITHUB_SHA'], run_id=os.environ['GITHUB_RUN_ID'],
+                       run_attempt=os.environ['GITHUB_RUN_ATTEMPT'], repository=os.environ['GITHUB_REPOSITORY'],
+                       image=os.environ['IMAGE'] + '@' + os.environ['PUBLISHED_DIGEST'],
+                       manifest_digest=os.environ['PUBLISHED_DIGEST'], manifest_media_type=manifest['mediaType'],
+                       anonymous_pull_verified=True)
+          (root / 'delivery.json').write_text(json.dumps(audit, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: easy-apply-public-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/audit.json
+            ${{ runner.temp }}/delivery.json
+          if-no-files-found: error
+          retention-days: 7

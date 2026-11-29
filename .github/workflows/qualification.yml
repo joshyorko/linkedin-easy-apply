@@ -60,6 +60,13 @@ jobs:
         run: docker build --file qualification/Dockerfile --tag easy-apply-qualification .
       - name: Build and import the full application without account state
         run: docker build --file qualification/Dockerfile --target application --tag easy-apply-application .
+      - name: Native full catalog and Unix peer boundary without tool calls
+        run: |
+          docker run --rm --init --network none --user 0 --memory=2g --memory-swap=2g \
+            --cpus=1.5 --pids-limit=512 \
+            --mount "type=bind,src=$PWD/scripts/qualify_private_mcp.py,dst=/opt/qualify_private_mcp.py,readonly" \
+            --mount "type=bind,src=$PWD/qualification/native-tool-names.json,dst=/opt/native-tool-names.json,readonly" \
+            --entrypoint python easy-apply-application /opt/qualify_private_mcp.py
       - name: Cold and restart qualification
         shell: bash
         run: |
