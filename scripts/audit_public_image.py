@@ -1,0 +1,213 @@
+"""Fail-closed public-image audit of every Docker-save layer, including deleted bytes."""
+from __future__ import annotations
+
+import argparse
+import bz2
+import gzip
+import lzma
+import hashlib
+import io
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tarfile
+
+CHUNK = 1024 * 1024
+OVERLAP = 4096
+PATTERNS = (
+    re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----'),
+    re.compile(rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{20,})'),
+    re.compile(rb'\bAKIA[A-Z0-9]{16}\b'),
+    re.compile(rb'''(?:postgres(?:ql)?|mysql|redis|https?)://[^\s"':/]+:[^\s"'@]+@'''),
+    re.compile(rb'\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}'),
+    re.compile(rb'(?i)(?:authorization\s*[:=]\s*["\']?bearer\s+)[A-Za-z0-9._~-]{20,}'),
+    re.compile(rb'(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password)\s*[=:]\s*["\'][A-Za-z0-9._~-]{24,}["\']'),
+)
+SENSITIVE_PARTS = {'.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker', 'browser_context', 'uploaded_files', 'Default', 'Local Storage', 'Session Storage'}
+SENSITIVE_NAMES = {'.env', '.netrc', '.npmrc', '.pypirc', 'Cookies', 'Login Data', 'Web Data', 'History', 'Local State', 'runtime-api-key', 'Preferences', 'Secure Preferences'}
+
+
+class UnsafeImage(ValueError):
+    pass
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_path(name):
+    path = PurePosixPath(name.removeprefix('./'))
+    if path.is_absolute() or '..' in path.parts:
+        raise UnsafeImage('unsafe archive path')
+    if set(path.parts) & SENSITIVE_PARTS or path.name in SENSITIVE_NAMES:
+        raise UnsafeImage('credential or browser/profile path: ' + str(path))
+    if path.suffix.lower() in {'.sqlite', '.sqlite3', '.db', '.db3'}:
+        raise UnsafeImage('database state requires explicit source proof: ' + str(path))
+    return str(path)
+
+
+def scan(stream, label):
+    digest = hashlib.sha256()
+    overlap = b''
+    first = True
+    while block := stream.read(CHUNK):
+        digest.update(block)
+        data = overlap + block
+        if first and block.startswith(b'SQLite format 3\x00'):
+            raise UnsafeImage('SQLite state: ' + label)
+        if any(pattern.search(data) for pattern in PATTERNS):
+            raise UnsafeImage('credential signature: ' + label)
+        overlap = data[-OVERLAP:]
+        first = False
+    return digest.hexdigest()
+
+def public_files(source, expected_source):
+    revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+    if revision != expected_source:
+        raise UnsafeImage('wrong application source revision')
+    if subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain'], text=True).strip():
+        raise UnsafeImage('application checkout is not clean')
+    names = subprocess.check_output(['git', '-C', str(source), 'ls-files', '-z']).decode().split('\0')
+    result = {}
+    for name in filter(None, names):
+        path = source / name
+        if path.is_symlink():
+            raise UnsafeImage('source symlink')
+        result[name] = sha(path.read_bytes())
+    return result
+
+
+
+class LayerBytes:
+    def __init__(self, stream):
+        prefix = stream.read(6)
+        stream.seek(0)
+        if prefix.startswith(b'\x1f\x8b'):
+            self.stream = gzip.GzipFile(fileobj=stream)
+        elif prefix.startswith(b'BZh'):
+            self.stream = bz2.BZ2File(stream)
+        elif prefix.startswith(b'\xfd7zXZ\x00'):
+            self.stream = lzma.LZMAFile(stream)
+        else:
+            self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.digest.update(data)
+        return data
+
+def audit(archive, expected, source_hashes, expected_source):
+    """Scan all historical layers and verify the final public application files."""
+    if not re.fullmatch(r'[0-9a-f]{40}', expected_source):
+        raise UnsafeImage('full expected source revision required')
+    copied = {name: value for name, value in source_hashes.items() if name == 'package.yaml' or name.startswith('src/')}
+    copied.update({'/usr/local/bin/start-easy-apply': source_hashes['deployment/start.sh'],
+                   '/usr/local/bin/private-mcp-unix': source_hashes['deployment/private_mcp_unix.py']})
+    expected_paths = {('opt/application/' + n if not n.startswith('/') else n.lstrip('/')): value for n, value in copied.items()}
+    found = {}
+    count = 0
+    with tarfile.open(archive, 'r:') as image:
+        manifest = json.load(image.extractfile('manifest.json'))
+        if len(manifest) != 1:
+            raise UnsafeImage('single image archive required')
+        entry = manifest[0]
+        config_bytes = image.extractfile(entry['Config']).read()
+        config = json.loads(config_bytes)
+        if 'sha256:' + sha(config_bytes) != expected['Id']:
+            raise UnsafeImage('image/config digest mismatch')
+        if config.get('architecture') != 'arm64' or config.get('os') != 'linux':
+            raise UnsafeImage('native Linux ARM64 required')
+        labels = config.get('config', {}).get('Labels', {})
+        if labels.get('org.opencontainers.image.revision') != expected_source or labels.get('org.opencontainers.image.source') != 'https://github.com/joshyorko/linkedin-easy-apply':
+            raise UnsafeImage('source labels mismatch')
+        scan(io.BytesIO(config_bytes), 'image config/history')
+        diff_ids = config.get('rootfs', {}).get('diff_ids', [])
+        if len(diff_ids) != len(entry['Layers']):
+            raise UnsafeImage('layer count/config mismatch')
+        for metadata in image.getmembers():
+            if metadata.isfile() and metadata.name not in entry['Layers'] and metadata.name != entry['Config']:
+                check_path(metadata.name)
+                data = image.extractfile(metadata).read()
+                scan(io.BytesIO(data), metadata.name)
+                try:
+                    json.loads(data)
+                except (ValueError, UnicodeDecodeError):
+                    raise UnsafeImage('unknown nonlayer metadata: ' + metadata.name) from None
+        for variable in config.get('config', {}).get('Env', []):
+            key, _, value = variable.partition('=')
+            if re.search(r'(TOKEN|PASSWORD|SECRET|API_KEY)$', key, re.I) and value:
+                raise UnsafeImage('credential environment variable: ' + key)
+        for layer_name, diff_id in zip(entry['Layers'], diff_ids):
+            raw_layer = LayerBytes(image.extractfile(layer_name))
+            with tarfile.open(fileobj=raw_layer, mode='r|') as layer:
+                for member in layer:
+                    name = member.name.removeprefix('./')
+                    path = PurePosixPath(name)
+                    if path.is_absolute() or '..' in path.parts:
+                        raise UnsafeImage('unsafe layer path')
+                    if path.name.startswith('.wh.'):
+                        if path.name == '.wh..wh..opq':
+                            prefix = '' if path.parent == PurePosixPath('.') else str(path.parent) + '/'
+                            found = {p: h for p, h in found.items() if not p.startswith(prefix)}
+                        else:
+                            target = str(path.parent / path.name[4:])
+                            found = {p: h for p, h in found.items() if p != target and not p.startswith(target + '/')}
+                    if not member.isfile():
+                        # These empty directories are declared by the exact public Dockerfile.
+                        if not (member.isdir() and name.rstrip('/') in {
+                            'var/lib/easy-apply/browser_context', 'var/lib/easy-apply/uploaded_files'}):
+                            check_path(name)
+                        if name in expected_paths:
+                            raise UnsafeImage('nonregular packaged source: ' + name)
+                        # Links have no hidden file bytes, but may point at credential paths.
+                        if member.issym() or member.islnk():
+                            target = member.linkname
+                            if set(PurePosixPath(target).parts) & SENSITIVE_PARTS or PurePosixPath(target).name in SENSITIVE_NAMES:
+                                raise UnsafeImage('sensitive link: ' + name)
+                        continue
+                    count += 1
+                    stream = layer.extractfile(member)
+                    if name in expected_paths:
+                        digest = scan(stream, name)
+                        if digest != expected_paths[name]:
+                            raise UnsafeImage('packaged public source mismatch: ' + name)
+                        found[name] = digest
+                    else:
+                        check_path(name)
+                        scan(stream, name)
+            while raw_layer.read(CHUNK):
+                pass
+            if 'sha256:' + raw_layer.digest.hexdigest() != diff_id:
+                raise UnsafeImage('layer bytes/config digest mismatch')
+        if found != expected_paths:
+            raise UnsafeImage('missing packaged public source or entrypoint')
+    return {'source_revision': expected_source, 'image_id': expected['Id'], 'config_digest': expected['Id'],
+            'platform': 'linux/arm64', 'scanned_layers': len(entry['Layers']), 'scanned_files': count,
+            'packaged_sha256': found, 'checkout_source_sha256': source_hashes, 'verdict': 'passed'}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', type=Path, required=True)
+    parser.add_argument('--inspect', type=Path, required=True)
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--receipt', type=Path, required=True)
+    parser.add_argument('--expected-source', required=True)
+    args = parser.parse_args()
+    source = public_files(args.source, args.expected_source)
+    inspected = json.loads(args.inspect.read_text())
+    if not isinstance(inspected, list) or len(inspected) != 1:
+        raise UnsafeImage('single image inspection required')
+    receipt = audit(args.archive, inspected[0], source, args.expected_source)
+    receipt.update(checkout_source_sha256=source, verdict='passed')
+    args.receipt.write_text(json.dumps(receipt, indent=2) + '\n')
+    print(json.dumps({key: receipt[key] for key in ('source_revision', 'image_id', 'platform', 'scanned_layers', 'scanned_files', 'verdict')}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (UnsafeImage, ValueError, KeyError, OSError, tarfile.TarError) as error:
+        raise SystemExit('Public image audit refused: ' + str(error))
