@@ -277,6 +277,7 @@ def test_public_source_build_does_not_gate_on_vendor_signature_or_sample_db(tmp_
     ('var/lib/easy-apply/datadir/private.db', b'SQLite format 3\x00'),
     ('usr/lib/vendor/.ssh/id_rsa', b'private'),
     ('var/lib/easy-apply/home/.actions/runtime-api-key', b'private'),
+    ('var/lib/easy-apply/home/.actions/Default/Cookies', b'private'),
 ])
 def test_source_build_still_rejects_application_secrets_and_private_state(tmp_path, path, data):
     archive, expected = image(tmp_path, [{path: data}])
