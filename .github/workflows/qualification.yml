@@ -60,6 +60,13 @@ jobs:
         run: docker build --file qualification/Dockerfile --tag easy-apply-qualification .
       - name: Build and import the full application without account state
         run: docker build --file qualification/Dockerfile --target application --tag easy-apply-application .
+      - name: Fresh worker imports through pinned Runtime without action bodies
+        run: |
+          docker run --rm --init --network none --read-only --memory=2g --cpus=1.5 --pids-limit=512 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m --env PYTHONDONTWRITEBYTECODE=1 \
+            --mount "type=bind,src=$PWD/src,dst=/opt/import-regression/src,readonly" \
+            --mount "type=bind,src=$PWD/tests/test_action_package_imports.py,dst=/opt/import-regression/tests/test_action_package_imports.py,readonly" \
+            --entrypoint python easy-apply-application -c 'import glob, importlib.metadata, os; runtime = importlib.metadata.distribution("actions-runtime"); assert runtime.version == "1.1.2"; os.environ["EASY_APPLY_RUNTIME_PRELOAD"] = str(runtime.locate_file("actions/server/_preload_actions/preload_actions_server_main.py")); interpreters = glob.glob("/var/lib/easy-apply/home/.actions/holotree/*/bin/python"); assert len(interpreters) == 1; os.execv(interpreters[0], [interpreters[0], "/opt/import-regression/tests/test_action_package_imports.py"])'
       - name: Native full catalog and Unix peer boundary without tool calls
         run: |
           docker run --rm --init --network none --user 0 --memory=2g --memory-swap=2g \
