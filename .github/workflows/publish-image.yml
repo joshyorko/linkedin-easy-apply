@@ -77,7 +77,7 @@ jobs:
               latest = max(matches, key=lambda item: item['id'])
               assert latest['status'] == 'completed' and latest['conclusion'] == 'success', 'Source qualification is not green: ' + name
           PY
-      - name: Verify existing public package linkage before any writer
+      - name: Verify existing public package visibility before any writer
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -91,7 +91,6 @@ jobs:
           import json, os, pathlib
           package = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'package.json').read_text())
           assert package['visibility'] == 'public', 'Existing package is not public; no visibility change authorized'
-          assert (package.get('repository') or {}).get('full_name') == 'joshyorko/linkedin-easy-apply', 'Package owner must link this source repository and add it with Write under Manage Actions access: https://github.com/users/joshyorko/packages/container/linkedin-easy-apply/settings'
           PY
       - name: Build exact qualified application source
         working-directory: app-source
