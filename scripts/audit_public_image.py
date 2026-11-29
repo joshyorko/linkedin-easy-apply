@@ -55,16 +55,11 @@ def check_path(name, *, vendor_content=False):
     path = PurePosixPath(name.removeprefix('./'))
     if path.is_absolute() or '..' in path.parts:
         raise UnsafeImage('unsafe archive path')
-    # Even for public dependencies, refuse explicit credential directories
-    # and runtime secret filenames. Do not interpret public browser fixtures
-    # or package databases as private state.
-    if vendor_content:
-        if set(path.parts) & {'.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker'} or path.name in {'.env', '.netrc', '.npmrc', '.pypirc', 'runtime-api-key'}:
-            raise UnsafeImage('credential or browser/profile path: ' + str(path))
-        return str(path)
+    # Keep explicit credential and browser-profile paths forbidden everywhere.
+    # Public dependency packages may legitimately contain sample databases.
     if set(path.parts) & SENSITIVE_PARTS or path.name in SENSITIVE_NAMES:
         raise UnsafeImage('credential or browser/profile path: ' + str(path))
-    if path.suffix.lower() in {'.sqlite', '.sqlite3', '.db', '.db3'}:
+    if not vendor_content and path.suffix.lower() in {'.sqlite', '.sqlite3', '.db', '.db3'}:
         raise UnsafeImage('database state requires explicit source proof: ' + str(path))
     return str(path)
 
