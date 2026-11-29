@@ -16,8 +16,10 @@ import tempfile
 import time
 import urllib.request
 
-IMAGE = "sha256:95079392cf8f18614f871044e210c06708125f23d249f245ed266b9d5c4f66eb"
-SOURCE = "2a69e1fc8fcf83f7957940a4b885843d5a0776cd"
+# Docker config ID and OCI manifest digest are different immutable identities.
+IMAGE = "sha256:ad9d6c3b624aff81cd34a4504429716f06d35d669ebc14b045348a74ddc9338e"
+OCI_DIGEST = "sha256:482bb62e909495b58a6b5be6be387f8299db1983570fb6ccf92017746c1763e1"
+SOURCE = "2bcca19b0eff40bdd14808fbb1e951fb126184ba"
 CHROME = "/var/lib/easy-apply/home/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome"
 PORT = 6088
 VOLUME = "easy-apply-private_state"
@@ -78,12 +80,25 @@ def local(synthetic):
 def remote(synthetic):
     if socket.gethostname().split(".")[0].lower() != "pi5-02":
         raise RuntimeError("Refusing a host other than the approved pi5-02.")
-    image = json.loads(run("docker", "image", "inspect", IMAGE, capture_output=True, text=True).stdout)[0]
-    if image["Architecture"] != "arm64" or image["Config"]["Labels"].get("org.opencontainers.image.revision") != SOURCE:
-        raise RuntimeError("Deployed ARM64 image/source pin does not match.")
+    identity_format = (
+        '{"Id":{{json .Id}},"Architecture":{{json .Architecture}},'
+        '"Revision":{{json (index .Config.Labels "org.opencontainers.image.revision")}},'
+        '"RepoDigests":{{json .RepoDigests}}}'
+    )
+    image = json.loads(run("docker", "image", "inspect", IMAGE, "--format", identity_format, capture_output=True, text=True).stdout)
+    if (
+        image["Id"] != IMAGE
+        or image["Architecture"] != "arm64"
+        or image["Revision"] != SOURCE
+        or not any(value.rsplit("@", 1)[-1] == OCI_DIGEST for value in image.get("RepoDigests") or [])
+    ):
+        raise RuntimeError("Deployed ARM64 image/source/OCI pin does not match.")
     if not synthetic:
-        # The deployed image predates a cooperative automation lease. Refuse while
-        # ANY running container can access the volume, even if Chromium is idle.
+        for consumer in ("easy-apply-pi5-02-managed", "easy-apply-private-app-1"):
+            users = run("docker", "ps", "-q", "--filter", f"name=^/{consumer}$", capture_output=True, text=True).stdout
+            if users.strip():
+                raise RuntimeError("Profile is reserved by a running service. Owner must arrange a maintenance window first; this action never stops services.")
+        # Also reject other consumers of the legacy profile volume.
         users = run("docker", "ps", "-q", "--filter", f"volume={VOLUME}", capture_output=True, text=True).stdout
         if users.strip():
             raise RuntimeError("Profile is reserved by a running service. Owner must arrange a maintenance window first; this action never stops services.")
@@ -135,14 +150,14 @@ def remote(synthetic):
             if synthetic:
                 run("docker", "volume", "create", temporary_volume, stdout=subprocess.DEVNULL)
                 volume_created = True
-                run("docker", "run", "--rm", "--network", "none", "--user", "0", "--cap-drop", "ALL",
+                run("docker", "run", "--rm", "--pull=never", "--network", "none", "--user", "0", "--cap-drop", "ALL",
                     "--cap-add", "CHOWN", "--mount", f"type=volume,src={temporary_volume},dst=/profile",
                     "--entrypoint", "chown", IMAGE, "10001:10001", "/profile")
                 mount = f"type=volume,src={temporary_volume},dst=/profile"
             else:
                 mount = f"type=volume,src={VOLUME},dst=/profile,volume-subpath=browser_context"
             command = [
-                "docker", "run", "--rm", "--init", "--name", name,
+                "docker", "run", "--rm", "--pull=never", "--init", "--name", name,
                 "--hostname", socket.gethostname(),
                 "--read-only", "--memory", "768m", "--cpus", "1", "--pids-limit", "512",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
