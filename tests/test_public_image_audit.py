@@ -212,3 +212,52 @@ def run_package_visibility_check(tmp_path, package):
     return subprocess.run([sys.executable, '-c', textwrap.dedent(body)],
                           env={**os.environ, 'RUNNER_TEMP': str(tmp_path)},
                           capture_output=True, text=True, check=False)
+
+
+def oci_identity_fixture(tmp_path):
+    config = b'{"architecture":"arm64"}'
+    layer = b'synthetic layer bytes'
+    def descriptor(data):
+        return {'digest': 'sha256:' + hashlib.sha256(data).hexdigest(), 'size': len(data)}
+    config_ref, layer_ref = descriptor(config), descriptor(layer)
+    manifest = json.dumps({'config': config_ref, 'layers': [layer_ref]}).encode()
+    manifest_ref = descriptor(manifest)
+    def path(ref):
+        return 'blobs/sha256/' + ref['digest'][7:]
+    files = {path(config_ref): config, path(layer_ref): layer, path(manifest_ref): manifest,
+             'index.json': json.dumps({'manifests': [manifest_ref]}).encode()}
+    archive = tmp_path / 'oci.tar'
+    archive.write_bytes(tar_bytes(files))
+    return archive, {'Layers': [path(layer_ref)]}, {'Id': manifest_ref['digest'], 'Descriptor': manifest_ref}, config, files
+
+
+def test_docker29_manifest_id_is_bound_to_config_and_all_layers(tmp_path):
+    archive, entry, expected, config, _ = oci_identity_fixture(tmp_path)
+    with tarfile.open(archive) as image:
+        assert audit.verify_identity(image, entry, expected, config) == 'sha256:' + hashlib.sha256(config).hexdigest()
+
+
+@pytest.mark.parametrize('target', ['layer', 'manifest', 'config'])
+def test_docker29_tampered_blob_rejected(tmp_path, target):
+    archive, entry, expected, config, files = oci_identity_fixture(tmp_path)
+    key = {'layer': entry['Layers'][0], 'manifest': 'blobs/sha256/' + expected['Id'][7:],
+           'config': 'blobs/sha256/' + hashlib.sha256(config).hexdigest()}[target]
+    files[key] += b'tampered'
+    archive.write_bytes(tar_bytes(files))
+    with tarfile.open(archive) as image, pytest.raises(audit.UnsafeImage, match='digest/size mismatch'):
+        audit.verify_identity(image, entry, expected, config)
+
+
+def test_arbitrary_manifest_id_without_descriptor_rejected(tmp_path):
+    archive, entry, expected, config, _ = oci_identity_fixture(tmp_path)
+    expected.pop('Descriptor')
+    with tarfile.open(archive) as image, pytest.raises(audit.UnsafeImage, match='digest mismatch'):
+        audit.verify_identity(image, entry, expected, config)
+
+
+def test_docker29_wrong_index_rejected(tmp_path):
+    archive, entry, expected, config, files = oci_identity_fixture(tmp_path)
+    files['index.json'] = b'{"manifests": []}'
+    archive.write_bytes(tar_bytes(files))
+    with tarfile.open(archive) as image, pytest.raises(audit.UnsafeImage, match='index/inspection mismatch'):
+        audit.verify_identity(image, entry, expected, config)

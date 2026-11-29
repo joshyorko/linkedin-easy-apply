@@ -98,6 +98,47 @@ class LayerBytes:
         self.digest.update(data)
         return data
 
+
+def verify_identity(image, entry, expected, config_bytes):
+    """Bind Docker config IDs and Docker 29 manifest IDs to the saved bytes."""
+    config_digest = 'sha256:' + sha(config_bytes)
+    if expected['Id'] == config_digest:
+        return config_digest
+    descriptor = expected.get('Descriptor', {})
+    if descriptor.get('digest') != expected['Id']:
+        raise UnsafeImage('image/config digest mismatch')
+    index = json.load(image.extractfile('index.json'))
+    manifests = index.get('manifests', [])
+    if len(manifests) != 1 or any(manifests[0].get(key) != descriptor.get(key) for key in ('digest', 'size')):
+        raise UnsafeImage('OCI index/inspection mismatch')
+    if len(index.get('manifests', [])) != 1 or index['manifests'][0] != descriptor:
+        raise UnsafeImage('image/index descriptor mismatch')
+
+    def blob(item):
+        digest = item['digest']
+        if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+            raise UnsafeImage('unsupported OCI digest')
+        stream = image.extractfile('blobs/sha256/' + digest[7:])
+        hashed = hashlib.sha256()
+        size = 0
+        while block := stream.read(CHUNK):
+            hashed.update(block)
+            size += len(block)
+        if 'sha256:' + hashed.hexdigest() != digest or size != item['size']:
+            raise UnsafeImage('OCI blob digest/size mismatch')
+        return image.extractfile('blobs/sha256/' + digest[7:])
+
+    manifest = json.load(blob(descriptor))
+    if manifest['config']['digest'] != config_digest or blob(manifest['config']).read() != config_bytes:
+        raise UnsafeImage('OCI manifest/config mismatch')
+    if len(manifest['layers']) != len(entry['Layers']):
+        raise UnsafeImage('OCI manifest/layer count mismatch')
+    for item, name in zip(manifest['layers'], entry['Layers']):
+        if name != 'blobs/sha256/' + item['digest'][7:]:
+            raise UnsafeImage('OCI manifest/layer path mismatch')
+        blob(item)
+    return config_digest
+
 def audit(archive, expected, source_hashes, expected_source):
     """Scan all historical layers and verify the final public application files."""
     if not re.fullmatch(r'[0-9a-f]{40}', expected_source):
@@ -115,8 +156,7 @@ def audit(archive, expected, source_hashes, expected_source):
         entry = manifest[0]
         config_bytes = image.extractfile(entry['Config']).read()
         config = json.loads(config_bytes)
-        if 'sha256:' + sha(config_bytes) != expected['Id']:
-            raise UnsafeImage('image/config digest mismatch')
+        config_digest = verify_identity(image, entry, expected, config_bytes)
         if config.get('architecture') != 'arm64' or config.get('os') != 'linux':
             raise UnsafeImage('native Linux ARM64 required')
         labels = config.get('config', {}).get('Labels', {})
@@ -183,7 +223,7 @@ def audit(archive, expected, source_hashes, expected_source):
                 raise UnsafeImage('layer bytes/config digest mismatch')
         if found != expected_paths:
             raise UnsafeImage('missing packaged public source or entrypoint')
-    return {'source_revision': expected_source, 'image_id': expected['Id'], 'config_digest': expected['Id'],
+    return {'source_revision': expected_source, 'image_id': expected['Id'], 'config_digest': config_digest,
             'platform': 'linux/arm64', 'scanned_layers': len(entry['Layers']), 'scanned_files': count,
             'packaged_sha256': found, 'checkout_source_sha256': source_hashes, 'verdict': 'passed'}
 
