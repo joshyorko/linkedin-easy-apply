@@ -3,6 +3,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 import tarfile
 
@@ -181,3 +185,30 @@ def test_unknown_metadata_payload_is_rejected(tmp_path):
     rewrite_image(path, lambda files: files.update({'unused-blob': b'unknown binary payload'}))
     with pytest.raises(audit.UnsafeImage, match='unknown nonlayer metadata'):
         audit.audit(path, expected, HASHES, TEST_SOURCE)
+
+
+@pytest.mark.parametrize('repository', [None, {}, {'full_name': 'other/old-source'},
+                                      {'full_name': 'joshyorko/linkedin-easy-apply'}])
+def test_public_package_metadata_does_not_gate_actions_write(tmp_path, repository):
+    result = run_package_visibility_check(tmp_path, {'visibility': 'public', 'repository': repository})
+    assert result.returncode == 0, result.stderr
+
+
+def test_missing_repository_metadata_is_allowed(tmp_path):
+    assert run_package_visibility_check(tmp_path, {'visibility': 'public'}).returncode == 0
+
+
+def test_private_package_is_still_rejected(tmp_path):
+    result = run_package_visibility_check(tmp_path, {'visibility': 'private'})
+    assert result.returncode != 0
+    assert 'Existing package is not public' in result.stderr
+
+
+def run_package_visibility_check(tmp_path, package):
+    workflow = (Path(__file__).parents[1] / '.github/workflows/publish-image.yml').read_text()
+    step = workflow.split('      - name: Verify existing public package visibility before any writer\n', 1)[1]
+    body = step.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0]
+    (tmp_path / 'package.json').write_text(json.dumps(package))
+    return subprocess.run([sys.executable, '-c', textwrap.dedent(body)],
+                          env={**os.environ, 'RUNNER_TEMP': str(tmp_path)},
+                          capture_output=True, text=True, check=False)
