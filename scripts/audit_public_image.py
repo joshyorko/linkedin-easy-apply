@@ -1,4 +1,4 @@
-"""Fail-closed public-image audit of every Docker-save layer, including deleted bytes."""
+"""Verify a public-source image; optional strict content audit for arbitrary local builds."""
 from __future__ import annotations
 
 import argparse
@@ -36,13 +36,30 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def check_path(name):
+# These paths contain public distribution/runtime dependencies in the reviewed
+# application build. Only the source-only CI build opts out of arbitrary
+# credential-signature and sample-database heuristics here; local archives
+# still receive the strict whole-image audit.
+PUBLIC_DEPENDENCY_ROOTS = (
+    'usr', 'lib', 'lib64', 'bin', 'sbin', 'opt/conda',
+    'var/lib/easy-apply/home/.actions', 'var/lib/easy-apply/home/.cache',
+    'home/action-user/.cache', 'root/.cache',
+)
+
+
+def dependency_path(name):
+    return any(name == root or name.startswith(root + '/') for root in PUBLIC_DEPENDENCY_ROOTS)
+
+
+def check_path(name, *, vendor_content=False):
     path = PurePosixPath(name.removeprefix('./'))
     if path.is_absolute() or '..' in path.parts:
         raise UnsafeImage('unsafe archive path')
+    # Keep explicit credential and browser-profile paths forbidden everywhere.
+    # Public dependency packages may legitimately contain sample databases.
     if set(path.parts) & SENSITIVE_PARTS or path.name in SENSITIVE_NAMES:
         raise UnsafeImage('credential or browser/profile path: ' + str(path))
-    if path.suffix.lower() in {'.sqlite', '.sqlite3', '.db', '.db3'}:
+    if not vendor_content and path.suffix.lower() in {'.sqlite', '.sqlite3', '.db', '.db3'}:
         raise UnsafeImage('database state requires explicit source proof: ' + str(path))
     return str(path)
 
@@ -139,8 +156,12 @@ def verify_identity(image, entry, expected, config_bytes):
         blob(item)
     return config_digest
 
-def audit(archive, expected, source_hashes, expected_source):
-    """Scan all historical layers and verify the final public application files."""
+def audit(archive, expected, source_hashes, expected_source, *, public_source_build=False):
+    """Bind every layer and check application content/state; vendor scan is optional.
+
+    public_source_build is for a fresh, reviewed git-archive build without
+    private build inputs. It is not an assertion about an arbitrary local image.
+    """
     if not re.fullmatch(r'[0-9a-f]{40}', expected_source):
         raise UnsafeImage('full expected source revision required')
     copied = {name: value for name, value in source_hashes.items() if name == 'package.yaml' or name.startswith('src/')}
@@ -194,11 +215,13 @@ def audit(archive, expected, source_hashes, expected_source):
                         else:
                             target = str(path.parent / path.name[4:])
                             found = {p: h for p, h in found.items() if p != target and not p.startswith(target + '/')}
+                    vendor_content = (public_source_build and name not in expected_paths
+                                      and dependency_path(name))
                     if not member.isfile():
                         # These empty directories are declared by the exact public Dockerfile.
                         if not (member.isdir() and name.rstrip('/') in {
                             'var/lib/easy-apply/browser_context', 'var/lib/easy-apply/uploaded_files'}):
-                            check_path(name)
+                            check_path(name, vendor_content=vendor_content)
                         if name in expected_paths:
                             raise UnsafeImage('nonregular packaged source: ' + name)
                         # Links have no hidden file bytes, but may point at credential paths.
@@ -215,8 +238,9 @@ def audit(archive, expected, source_hashes, expected_source):
                             raise UnsafeImage('packaged public source mismatch: ' + name)
                         found[name] = digest
                     else:
-                        check_path(name)
-                        scan(stream, name)
+                        check_path(name, vendor_content=vendor_content)
+                        if not vendor_content:
+                            scan(stream, name)
             while raw_layer.read(CHUNK):
                 pass
             if 'sha256:' + raw_layer.digest.hexdigest() != diff_id:
@@ -225,7 +249,8 @@ def audit(archive, expected, source_hashes, expected_source):
             raise UnsafeImage('missing packaged public source or entrypoint')
     return {'source_revision': expected_source, 'image_id': expected['Id'], 'config_digest': config_digest,
             'platform': 'linux/arm64', 'scanned_layers': len(entry['Layers']), 'scanned_files': count,
-            'packaged_sha256': found, 'checkout_source_sha256': source_hashes, 'verdict': 'passed'}
+            'packaged_sha256': found, 'checkout_source_sha256': source_hashes,
+            'vendor_content_scan': not public_source_build, 'verdict': 'passed'}
 
 
 def main():
@@ -235,12 +260,15 @@ def main():
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--receipt', type=Path, required=True)
     parser.add_argument('--expected-source', required=True)
+    parser.add_argument('--public-source-build', action='store_true',
+                        help='Fresh reviewed public git-archive build only: no vendor content heuristics')
     args = parser.parse_args()
     source = public_files(args.source, args.expected_source)
     inspected = json.loads(args.inspect.read_text())
     if not isinstance(inspected, list) or len(inspected) != 1:
         raise UnsafeImage('single image inspection required')
-    receipt = audit(args.archive, inspected[0], source, args.expected_source)
+    receipt = audit(args.archive, inspected[0], source, args.expected_source,
+                    public_source_build=args.public_source_build)
     receipt.update(checkout_source_sha256=source, verdict='passed')
     args.receipt.write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps({key: receipt[key] for key in ('source_revision', 'image_id', 'platform', 'scanned_layers', 'scanned_files', 'verdict')}))

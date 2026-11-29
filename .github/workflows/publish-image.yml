@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   audit-tests:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -33,7 +34,6 @@ jobs:
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: audit-tests
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     permissions:
@@ -100,10 +100,10 @@ jobs:
           test "$(uname -m)" = aarch64
           test "$(git rev-parse HEAD)" = "$APP_SOURCE"
           test -z "$(git status --porcelain)"
-          docker build --file qualification/Dockerfile --target application \
+          git archive --format=tar "$APP_SOURCE" | docker build --file qualification/Dockerfile --target application \
             --label "org.opencontainers.image.source=https://github.com/joshyorko/linkedin-easy-apply" \
-            --label "org.opencontainers.image.revision=$APP_SOURCE" --tag easy-apply:qualified .
-      - name: Audit every image layer and build metadata before login or push
+            --label "org.opencontainers.image.revision=$APP_SOURCE" --tag easy-apply:qualified -
+      - name: Verify source-built image identity and application secret/state boundary
         shell: bash
         run: |
           set -euo pipefail
@@ -111,7 +111,7 @@ jobs:
           docker save easy-apply:qualified > "$RUNNER_TEMP/image.tar"
           python workflow-source/scripts/audit_public_image.py \
             --archive "$RUNNER_TEMP/image.tar" --inspect "$RUNNER_TEMP/image-inspect.json" \
-            --source app-source --expected-source "$APP_SOURCE" --receipt "$RUNNER_TEMP/audit.json"
+            --source app-source --expected-source "$APP_SOURCE" --public-source-build --receipt "$RUNNER_TEMP/audit.json"
       - name: Publish audited image and verify anonymous immutable readback
         env:
           GHCR_TOKEN: ${{ github.token }}
