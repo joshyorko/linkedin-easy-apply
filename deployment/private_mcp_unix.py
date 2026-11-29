@@ -15,6 +15,8 @@ from threading import Thread
 SOCKET = Path("/run/easy-apply-mcp-peer/mcp.sock")
 HOST = "mcp.private"
 LIMIT = 2 * 1024 * 1024
+CONNECT_TIMEOUT = 30
+TOOL_CALL_TIMEOUT = 300
 METHODS = {"initialize", "notifications/initialized", "tools/list", "tools/call", "ping"}
 REJECTED_HEADERS = {"authorization", "cookie", "forwarded", "x-real-ip", "origin",
                     "transfer-encoding", "mcp-session-id"}
@@ -77,7 +79,7 @@ class McpRequest(BaseHTTPRequestHandler):
             self.send_error(400)
             return
 
-        backend = http.client.HTTPConnection("127.0.0.1", self.server.runtime_port, timeout=30)
+        backend = http.client.HTTPConnection("127.0.0.1", self.server.runtime_port, timeout=CONNECT_TIMEOUT)
         try:
             # The existing loopback API is shared on the Pi host. Keep its
             # original authentication, with its key consumed only inside this app.
@@ -89,6 +91,8 @@ class McpRequest(BaseHTTPRequestHandler):
             if len(versions) == 1:
                 headers["MCP-Protocol-Version"] = versions[0]
             backend.request("POST", "/mcp", body, headers)
+            if message["method"] == "tools/call":
+                backend.sock.settimeout(TOOL_CALL_TIMEOUT)
             response = backend.getresponse()
             content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
             if response.getheader("Mcp-Session-Id") is not None or response.status not in {200, 202, 204}:

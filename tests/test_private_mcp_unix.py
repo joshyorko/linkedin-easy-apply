@@ -144,6 +144,69 @@ def test_full_catalog_is_forwarded_unchanged(boundary):
     assert backend.request.call_args.args[3]["Accept"] == "application/json"
 
 
+@pytest.mark.parametrize("method", sorted(private.METHODS))
+def test_only_tool_calls_extend_response_timeout_after_request(boundary, method):
+    path, backend, response, connect = boundary
+    events = []
+    backend.request.side_effect = lambda *args: events.append("request")
+    backend.sock.settimeout.side_effect = lambda timeout: events.append("response-timeout")
+    backend.getresponse.side_effect = lambda: (events.append("response"), response)[1]
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode()
+    assert request(path, body=body).startswith(b"HTTP/1.0 200")
+    connect.assert_called_once_with("127.0.0.1", 8099, timeout=30)
+    if method == "tools/call":
+        assert events == ["request", "response-timeout", "response"]
+        backend.sock.settimeout.assert_called_once_with(300)
+    else:
+        assert events == ["request", "response"]
+        backend.sock.settimeout.assert_not_called()
+
+
+def test_slow_synthetic_call_succeeds_but_discovery_keeps_short_timeout(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import time
+
+    seen = []
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(message["method"])
+            time.sleep(0.3)
+            payload = b'{"jsonrpc":"2.0","id":1,"result":{}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            try:
+                self.wfile.write(payload)
+            except BrokenPipeError:
+                pass
+
+    monkeypatch.setattr(private, "CONNECT_TIMEOUT", 0.1)
+    monkeypatch.setattr(private, "TOOL_CALL_TIMEOUT", 2)
+    path = tmp_path / "mcp.sock"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as upstream, private.PrivateMcpServer(str(path), private.McpRequest) as server:
+        server.peer_uid = os.getuid()
+        server.runtime_key = "synthetic-" + "x" * 32
+        server.runtime_port = upstream.server_port
+        workers = [Thread(target=s.serve_forever, daemon=True) for s in (upstream, server)]
+        for worker in workers:
+            worker.start()
+        try:
+            call = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"synthetic"}}'
+            assert request(path, body=call).startswith(b"HTTP/1.0 200")
+            assert request(path).startswith(b"HTTP/1.0 502")
+            assert seen == ["tools/call", "tools/list"]
+        finally:
+            server.shutdown()
+            upstream.shutdown()
+            for worker in workers:
+                worker.join(timeout=3)
+
+
 @pytest.mark.parametrize("kind,session,body", [
     ("text/event-stream", None, b'data: {}\n\n'),
     ("application/json", "", b'{}'),
