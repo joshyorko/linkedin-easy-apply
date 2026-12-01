@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "playwright_version": "1.65.2",
+  "target": "Linux x86_64; Jarvis architecture unverified",
+  "source_commit": "b6c890dfae0f951fc83cacc359197da195f0b8d5",
+  "wheel": {
+    "filename": "playwright-1.65.2-py3-none-manylinux1_x86_64.whl",
+    "size_bytes": 53474566,
+    "sha256": "58932d35f56767ab7ebcdd3d4a733bfb3e62a1a5bc43c08e28b9fa9b3e61cf33",
+    "source_url": "https://files.pythonhosted.org/packages/de/c3/2fc4b7da0496401ecf35c3fba50235e7f2cdbe141b42be83eb2d93f08fc5/playwright-1.65.2-py3-none-manylinux1_x86_64.whl"
+  },
+  "artifacts": [
+    {
+      "name": "chromium",
+      "revision": "1255",
+      "browser_version": "159.0.8154.6",
+      "source_url": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip",
+      "effective_url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip",
+      "repository_path": "builds/cft/159.0.8154.6/linux64/chrome-linux64.zip",
+      "filename": "chrome-linux64.zip",
+      "size_bytes": 208987836,
+      "sha256": "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596",
+      "zip_crc_check": "passed",
+      "redistribution": "not cleared; no upload authorized by this manifest"
+    },
+    {
+      "name": "ffmpeg",
+      "revision": "1013",
+      "browser_version": null,
+      "source_url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip",
+      "effective_url": "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip",
+      "repository_path": "builds/ffmpeg/1013/ffmpeg-linux.zip",
+      "filename": "ffmpeg-linux.zip",
+      "size_bytes": 2302701,
+      "sha256": "ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679",
+      "zip_crc_check": "passed",
+      "redistribution": "not cleared; no upload authorized by this manifest"
+    },
+    {
+      "name": "chromium-headless-shell",
+      "revision": "1255",
+      "browser_version": "159.0.8154.6",
+      "source_url": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip",
+      "effective_url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip",
+      "repository_path": "builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip",
+      "filename": "chrome-headless-shell-linux64.zip",
+      "size_bytes": 131851262,
+      "sha256": "77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458",
+      "zip_crc_check": "passed",
+      "redistribution": "not cleared; no upload authorized by this manifest"
+    }
+  ]
+}

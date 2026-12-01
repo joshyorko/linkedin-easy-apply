@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-01",
+  "host": "Bluefin/Dudley Linux x86_64; managed execution environment",
+  "python": "CPython 3.12.11",
+  "soabi": "cpython-312-x86_64-linux-gnu",
+  "playwright": "1.65.2",
+  "robocorp_browser": "2.3.5",
+  "os_fallback": "ubuntu24.04-x64",
+  "results": [
+    {
+      "install": "passed",
+      "requests": [
+        "/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip",
+        "/builds/ffmpeg/1013/ffmpeg-linux.zip",
+        "/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip"
+      ],
+      "cache_directories": [
+        ".links",
+        "chromium-1255",
+        "chromium_headless_shell-1255",
+        "ffmpeg-1013"
+      ],
+      "robocorp_cache_contract": "passed"
+    },
+    {
+      "synthetic_html": "passed",
+      "channel": null,
+      "browser_version": "159.0.8154.6",
+      "sandbox": true
+    },
+    {
+      "full_chrome_launch": "blocked",
+      "error": "FATAL:chrome/browser/process_singleton_posix.cc:297 Check failed: . socket() failed: Operation not permitted (1)",
+      "exit_signal": "SIGABRT",
+      "security_changes": false
+    }
+  ],
+  "official_downloads": [
+    {
+      "filename": "chrome-headless-shell-linux64.zip",
+      "receipt": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip 200 131851262",
+      "https_redirect_chain": [
+        "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip"
+      ]
+    },
+    {
+      "filename": "chrome-linux64.zip",
+      "receipt": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip 200 208987836",
+      "https_redirect_chain": [
+        "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip"
+      ]
+    },
+    {
+      "filename": "ffmpeg-linux.zip",
+      "receipt": "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip 200 2302701",
+      "https_redirect_chain": [
+        "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip"
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "archive": "chrome-linux64.zip",
+      "archive_member": "chrome-linux64/WidevineCdm/LICENSE",
+      "size_bytes": 473,
+      "sha256": "20de375707692099b3132084695377ce5fec0aec05813dedcce094b8eda44386"
+    },
+    {
+      "archive": "ffmpeg-linux.zip",
+      "archive_member": "COPYING.LGPLv2.1",
+      "size_bytes": 26526,
+      "sha256": "b634ab5640e258563c536e658cad87080553df6f34f62269a21d554844e58bfe"
+    },
+    {
+      "archive": "chrome-headless-shell-linux64.zip",
+      "archive_member": "chrome-headless-shell-linux64/LICENSE.headless_shell",
+      "size_bytes": 2293456,
+      "sha256": "fe9fd59e07a27efa69c816d4726b68564df93cd4b666eb81ac75df9dd61e2f92"
+    }
+  ]
+}
