@@ -28,6 +28,7 @@ dependencies:
     - actions-http-helper=1.0.3
     - robocorp-browser=2.3.5
     - robocorp-log=3.0.1
+    - robocorp-truststore=0.9.1
     - python-dotenv=1.2.1
     - beautifulsoup4=4.14.3
     - pandas=2.3.3
