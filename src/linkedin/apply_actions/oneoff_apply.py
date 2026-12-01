@@ -4,6 +4,7 @@ One-off job application action.
 Directly navigates to a LinkedIn job URL/ID, scrapes the Easy Apply form,
 generates answers with LLM, and applies immediately.
 """
+from ..utils.session_readiness import SessionNotReady, navigate, require_session
 from actions import action
 from robocorp import browser
 import dotenv
@@ -210,6 +211,7 @@ def apply_to_job_by_url(
         # Configure browser
         configure_browser(headless_mode=headless)
         page = browser.page()
+        navigate(page, "https://www.linkedin.com/feed/")
         _ensure_logged_in(page)
         
         # Navigate to job page
@@ -217,8 +219,11 @@ def apply_to_job_by_url(
         log.info(f"Navigating to job page: {full_job_url}")
         
         try:
-            page.goto(full_job_url, timeout=30000, wait_until="domcontentloaded")
+            navigate(page, full_job_url)
+            require_session(page)
             time.sleep(2)  # Wait for dynamic content
+        except SessionNotReady:
+            raise
         except Exception as e:
             log_error(
                 "Failed to navigate to job page",
@@ -490,6 +495,9 @@ def apply_to_job_by_url(
             log_file=f"./output/{run_id}/log.html"
         )
     
+    except SessionNotReady as e:
+        return OneoffApplyResponse(result=str(e), error=e.state.value, success=False)
+
     except Exception as e:
         log_error(
             "One-off application failed with unexpected error",

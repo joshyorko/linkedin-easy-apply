@@ -218,6 +218,11 @@ def parallel_search_linkedin_easy_apply(
     Returns:
         Response with job_ids_found and processing statistics.
     """
+    raise ActionError(
+        "Parallel browser execution is not qualified for sandboxed exclusive profiles. "
+        "Use search_linkedin_easy_apply instead."
+    )
+
     run_id = execution_run_id("parallel")
     
     # Setup logging

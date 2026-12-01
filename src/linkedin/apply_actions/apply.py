@@ -1,3 +1,4 @@
+from ..utils.session_readiness import SessionNotReady, navigate
 from actions import action
 from ..utils.responses import ApplyJobResponse, BatchApplyResponse
 from robocorp import browser
@@ -180,6 +181,7 @@ def apply_to_single_job(
         # Configure browser
         configure_browser(headless_mode=headless)
         page = browser.page()
+        navigate(page, "https://www.linkedin.com/feed/")
         _ensure_logged_in(page)
         
         # Use core apply function (single source of truth)
@@ -286,6 +288,9 @@ def apply_to_single_job(
             log_file=f"./output/{run_id}/log.html"
         )
     
+    except SessionNotReady as e:
+        return ApplyJobResponse(result=str(e), error=e.state.value, success=False)
+
     except Exception as e:
         log_error(
             "Application failed with unexpected error",
@@ -427,6 +432,7 @@ def batch_apply_by_run_id(
         # Configure browser ONCE for all applications
         configure_browser(headless_mode=headless)
         page = browser.page()
+        navigate(page, "https://www.linkedin.com/feed/")
         _ensure_logged_in(page)
         
         applied = 0
@@ -519,6 +525,8 @@ def batch_apply_by_run_id(
                 # Short delay between applications
                 time.sleep(1.5)
                 
+            except SessionNotReady:
+                raise
             except Exception as e:
                 print(f"[ACTION] Exception applying to job {job_id}: {e}")
                 failed += 1
@@ -549,6 +557,9 @@ def batch_apply_by_run_id(
             results=results
         )
         
+    except SessionNotReady as e:
+        return BatchApplyResponse(result=str(e), error=e.state.value, success=False, run_id=run_id)
+
     except Exception as e:
         print(f"[ACTION] Error in batch_apply_by_run_id: {e}")
         import traceback

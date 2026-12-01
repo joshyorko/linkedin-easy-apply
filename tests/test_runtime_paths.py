@@ -7,6 +7,11 @@ def test_browser_state_uses_same_volume_across_source_replacements(tmp_path, mon
     monkeypatch.setenv("EASY_APPLY_STATE_DIR", str(state))
     calls = []
     monkeypatch.setattr(tools.browser, "configure", lambda **kwargs: calls.append(kwargs))
+    from unittest.mock import Mock
+    context = Mock()
+    context.on.side_effect = lambda event, callback: callback(context)
+    monkeypatch.setattr(tools.browser, "context", lambda **kwargs: context)
+    monkeypatch.setattr(tools.browser, "configure_context", lambda **kwargs: None)
     for name in ("source-v1", "source-v2"):
         source = tmp_path / name
         source.mkdir()

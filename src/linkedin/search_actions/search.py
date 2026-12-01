@@ -1,3 +1,4 @@
+from ..utils.session_readiness import SessionNotReady, navigate, require_session
 from .filters import _apply_search_filters
 from ..utils.search_history import execution_run_id
 from actions import ActionError, Response, action
@@ -79,8 +80,9 @@ def search_linkedin_easy_apply(
             log.info("[Search] AI enrichment moved to enrich_and_generate_answers(). This action now stores raw jobs only.")
         
         configure_browser(headless_mode=headless)
-        page = browser.goto("https://www.linkedin.com/jobs/search/")
-        time.sleep(2)
+        page = browser.page()
+        navigate(page, "https://www.linkedin.com/jobs/search/")
+        require_session(page)
 
         # Query - Enhanced search box detection with fallbacks for headless mode
         print(f"[Search] Looking for search box on page: {page.url}")
@@ -267,6 +269,9 @@ def search_linkedin_easy_apply(
             log_file=f"./output/{run_id}/log.html"
         )
     
+    except SessionNotReady:
+        raise
+
     except ActionError as e:
         # ActionError with screenshot
         log_error(
