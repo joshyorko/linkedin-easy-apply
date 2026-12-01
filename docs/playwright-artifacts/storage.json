@@ -1,0 +1,41 @@
+{
+  "repository": "joshyorko/playwright-artifacts-private",
+  "visibility_verified": "private",
+  "release_url": "https://github.com/joshyorko/playwright-artifacts-private/releases/tag/playwright-1.65.2-linux-x86_64",
+  "release_id": 465308196,
+  "tag": "playwright-1.65.2-linux-x86_64",
+  "assets": [
+    {
+      "id": 818878983,
+      "name": "chrome-headless-shell-linux64.zip",
+      "size": 131851262,
+      "digest": "sha256:77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/joshyorko/playwright-artifacts-private/releases/download/playwright-1.65.2-linux-x86_64/chrome-headless-shell-linux64.zip"
+    },
+    {
+      "id": 818878993,
+      "name": "chrome-linux64.zip",
+      "size": 208987836,
+      "digest": "sha256:370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/joshyorko/playwright-artifacts-private/releases/download/playwright-1.65.2-linux-x86_64/chrome-linux64.zip"
+    },
+    {
+      "id": 818878973,
+      "name": "ffmpeg-linux.zip",
+      "size": 2302701,
+      "digest": "sha256:ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/joshyorko/playwright-artifacts-private/releases/download/playwright-1.65.2-linux-x86_64/ffmpeg-linux.zip"
+    },
+    {
+      "id": 818878982,
+      "name": "manifest.json",
+      "size": 2669,
+      "digest": "sha256:c940aaa4f17a2236e57af6ce7216f631dcd2194a88323321f4cfa892c4bb943d",
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/joshyorko/playwright-artifacts-private/releases/download/playwright-1.65.2-linux-x86_64/manifest.json"
+    }
+  ]
+}

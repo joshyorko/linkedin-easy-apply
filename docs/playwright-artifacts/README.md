@@ -4,8 +4,9 @@
 
 This branch contains metadata and a local qualification tool only. Application
 pins, runtime, RCC, and production configuration are unchanged. No Jarvis
-installation, remote browser session, release, deployment, or public binary
-upload occurred. Jarvis provisioning requires separate platform approval.
+installation, remote browser session, application release, deployment, or public binary
+upload occurred during initial qualification. Subsequently, Josh explicitly authorized
+private artifact storage. Jarvis provisioning requires separate platform approval.
 
 The target assumption is Debian 13, Linux x86_64, CPython 3.12.11 with
 `cpython-312-x86_64-linux-gnu` ABI. Jarvis architecture and ABI remain unverified.
@@ -42,13 +43,16 @@ verified. Every ZIP passed all member CRC checks. Archives were not modified.
 
 ## Redistribution gate
 
-Public redistribution of this exact set is **not cleared**. No binary repository
-or draft release was created. A GitHub source-code license does not establish
+Public redistribution of this exact set is **not cleared**. Josh subsequently
+authorized private artifact-only storage for his personal experiment. The
+[private release](https://github.com/joshyorko/playwright-artifacts-private/releases/tag/playwright-1.65.2-linux-x86_64)
+contains the unchanged archives and manifest. Repository visibility was verified
+as private before upload. This does not grant public redistribution rights. A GitHub source-code license does not establish
 redistribution permission for Chrome for Testing binaries.
 
 The full Chrome archive contains `chrome-linux64/WidevineCdm/LICENSE`. That notice
 prohibits use or distribution of the Widevine software without a separate Google
-license agreement. Do not upload this original archive under an assumption that
+license agreement. Do not publicly upload this original archive under an assumption that
 Chromium's source license covers the entire binary bundle. Removing components
 would change the exact original artifact and is outside this qualification.
 
@@ -95,7 +99,8 @@ rights are established, an artifact-only private release could hold unchanged
 ZIPs as staging assets. An authorized local provisioning step would verify the
 manifest and materialize the nested layout in an existing approved artifact
 repository. It would not make the release URL a compatible download host.
-No such release, remote repository, proxy, or hosting service exists from this task.
+The approved private artifact release now provides staging assets. No proxy or
+remote service implementing the nested path layout was created.
 
 ## Local qualification result
 
@@ -146,5 +151,22 @@ caller's responsibility. Do not use Python's `-O` mode, which disables assertion
 
 Task download archives, dependencies, and scratch logs were deleted after the
 receipt was recorded. Only this small branch's documentation, manifest, receipt,
-and qualification tool remain. Browser storage and Jarvis platform approval are
-still blocked; there is no artifact URL to provision.
+and qualification tool remain. Private browser storage is available at the release linked above. Jarvis platform
+approval and authenticated repository access remain separate requirements. The
+release URL is not a compatible installer host.
+
+## Download the private staging assets
+
+On an authorized machine with GitHub access to the private repository, use an
+existing authenticated GitHub CLI session. Do not place a token in this document
+or in the public branch.
+
+```sh
+gh release download playwright-1.65.2-linux-x86_64 --repo joshyorko/playwright-artifacts-private --dir /path/to/private-staging
+```
+
+Verify the downloaded archives against `manifest.json` before use. The local
+qualification command above verifies hashes and materializes the matching nested
+paths automatically. It remains a development-host experiment, not a Jarvis
+provisioning instruction. `storage.json` records the private release asset IDs,
+byte sizes, and GitHub-computed digests verified after upload.
