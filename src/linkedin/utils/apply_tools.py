@@ -6,7 +6,8 @@ import time
 import re
 
 from .tools import _sel_for_id, parse_location
-from .runtime_paths import runtime_path
+from .browser_config import configure_browser
+from .session_readiness import require_session as _ensure_logged_in
 
 
 
@@ -163,40 +164,6 @@ def _desired_location_strings(context: Dict[str, Optional[str]]) -> List[str]:
 
     return strings
 
-def _ensure_logged_in(page) -> None:
-    """Best-effort login using environment credentials and persistent context."""
-    try:
-        # If we see a sign-in wall or login form, perform login
-        if any(k in (page.url or "") for k in ["/authwall", "/login"]):
-            page.goto("https://www.linkedin.com/login", timeout=30000)
-        # Detect login form controls
-        if page.get_by_role("textbox", name=re.compile(r"Email|Phone", re.I)).count() > 0 and page.get_by_role("textbox", name=re.compile(r"Password", re.I)).count() > 0:
-            # Use environment variables for credentials
-            username = LINKEDIN_USERNAME
-            password = LINKEDIN_PASSWORD
-                
-            if not username or not password:
-                return
-            page.get_by_role("textbox", name=re.compile(r"Email|Phone", re.I)).fill(username)
-            page.get_by_role("textbox", name=re.compile(r"Password", re.I)).fill(password)
-            page.get_by_role("button", name=re.compile(r"Sign in", re.I)).first.click()
-            time.sleep(4)
-        # Heuristic: if nav has profile/menu, we're logged in
-        # No-op otherwise; persistent context may already be authed
-    except Exception:
-        pass
-
-
-
-
-
-def configure_browser(headless_mode: bool = False):
-    browser.configure(
-        screenshot="on",
-        headless=headless_mode,
-        persistent_context_directory=str(runtime_path("browser_context").resolve()),
-
-    )
 
 
 def _looks_like_location_field(label: str, field_id: str, extra: Optional[str] = None) -> bool:

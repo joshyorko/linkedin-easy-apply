@@ -21,7 +21,10 @@ def test_public_search_runs_serial_engine_and_replays_without_browser(tmp_path, 
                  "log_section_start", "log_section_end", "log_metric", "capture_screenshot", "embed_html_table"):
         monkeypatch.setattr(search, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(search, "configure_browser", lambda **kwargs: None)
-    monkeypatch.setattr(search.browser, "goto", lambda url: page)
+    monkeypatch.setattr(search.browser, "page", lambda: page)
+    monkeypatch.setattr(search, "navigate", lambda page, url: None)
+    page.evaluate.return_value = {"trusted_origin": True, "verification": False, "signed_out": False,
+                                  "authenticated": True, "loading": False}
     monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(search, "_collect_job_ids_with_pagination", lambda page, maximum: ["123"])
     from linkedin.utils.responses import LinkedInJob

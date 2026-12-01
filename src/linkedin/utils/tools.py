@@ -1,3 +1,4 @@
+from .session_readiness import SessionNotReady, navigate, require_session
 from robocorp import browser
 from typing import Optional, Dict, Any
 def _load_profile() -> Optional[Dict[str, Any]]:
@@ -28,7 +29,7 @@ from datetime import datetime
 from urllib.parse import urljoin
 
 from .responses import LinkedInJob
-from .runtime_paths import runtime_path
+from .browser_config import configure_browser
 
 from .enhanced_extraction import enhance_job_extraction
 
@@ -1012,7 +1013,8 @@ def _go_to_next_results_page(page) -> bool:
                 current_job_count = 0
             
             # Navigate to the next page using query parameter pagination
-            page.goto(new_url, timeout=12000)
+            navigate(page, new_url)
+            require_session(page)
             
             # Wait briefly and check if we got new content
             for _ in range(10):
@@ -1031,6 +1033,8 @@ def _go_to_next_results_page(page) -> bool:
                 except Exception:
                     pass
         return False
+    except SessionNotReady:
+        raise
     except Exception:
         return False
 
@@ -1058,6 +1062,7 @@ def _collect_job_ids_with_pagination(page, max_jobs: int) -> List[str]:
     consecutive_empty_pages = 0  # Track empty pages to detect end faster
     
     for page_index in range(max_pages):
+        require_session(page)
         remaining = max_jobs - len(all_ids)
         if remaining <= 0:
             break
@@ -1119,7 +1124,8 @@ def _extract_from_job_page(page, job_id: str, run_id: str, fast_mode: bool = FAS
     try:
         job_url = f"https://www.linkedin.com/jobs/view/{job_id}/"
         # OPTIMIZED: reduced timeout from 30000 to 15000ms
-        page.goto(job_url, timeout=15000)
+        navigate(page, job_url)
+        require_session(page)
         # Wait for details header or company/title area
         # Try multiple anchors as LinkedIn changes DOM often
         # OPTIMIZED: reduced max_checks for fast_mode from 8 to 5, non-fast from 20 to 10
@@ -1474,6 +1480,8 @@ def _extract_from_job_page(page, job_id: str, run_id: str, fast_mode: bool = FAS
             return LinkedInJob(**enhanced_job_dict)
         return job
 
+    except SessionNotReady:
+        raise
     except Exception as e:
         print(f"Error extracting job page {job_id}: {e}")
         return None
@@ -1750,36 +1758,8 @@ def _open_easy_apply_and_snapshot(page) -> Optional[Dict[str, Any]]:
 
 
 def _ensure_logged_in(page, username_secret=None, password_secret=None) -> None:
-    """Best-effort login using credentials (strings or Secret objects) or env variables and persistent context."""
-    try:
-        # If we see a sign-in wall or login form, perform login
-        if any(k in (page.url or "") for k in ["/authwall", "/login"]):
-            page.goto("https://www.linkedin.com/login", timeout=30000)
-        # Detect login form controls
-        if page.get_by_role("textbox", name=re.compile(r"Email|Phone", re.I)).count() > 0 and page.get_by_role("textbox", name=re.compile(r"Password", re.I)).count() > 0:
-            # Check if credentials are passed as strings (from global variables) or as Secret objects
-            if username_secret and password_secret:
-                # Handle both string values and Secret objects
-                if hasattr(username_secret, 'value'):
-                    username = username_secret.value
-                    password = password_secret.value
-                else:
-                    username = username_secret
-                    password = password_secret
-            else:
-                username = LINKEDIN_USERNAME
-                password = LINKEDIN_PASSWORD
-                
-            if not username or not password:
-                return
-            page.get_by_role("textbox", name=re.compile(r"Email|Phone", re.I)).fill(username)
-            page.get_by_role("textbox", name=re.compile(r"Password", re.I)).fill(password)
-            page.get_by_role("button", name=re.compile(r"Sign in", re.I)).first.click()
-            time.sleep(4)
-        # Heuristic: if nav has profile/menu, we're logged in
-        # No-op otherwise; persistent context may already be authed
-    except Exception:
-        pass
+    """Require an existing verified session; credentials are never entered here."""
+    require_session(page)
 
 
 # Helper: build a safe selector for an element id (handles special chars like parentheses)
@@ -2251,21 +2231,6 @@ def _fill_easy_apply_dialog(page, dlg, profile: Dict[str, Any], answers: Optiona
 
 
 
-
-def configure_browser(headless_mode: bool = False):
-    """Configure browser with optimized settings for both headless and headed modes.
-    
-    Args:
-        headless_mode: Whether to run in headless mode (default: False)
-    """
-    # Note: robocorp.browser doesn't support all playwright options directly
-    # We configure what we can and rely on Dockerfile ENV vars for the rest
-    browser.configure(
-        screenshot="only-on-failure",
-        headless=headless_mode,
-        persistent_context_directory=str(runtime_path("browser_context").resolve()),
-        browser_engine="chromium",  # Explicitly use chromium
-    )
 
 
 

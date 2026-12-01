@@ -4,6 +4,8 @@ This module contains the consolidated logic for applying to LinkedIn jobs.
 Both single and batch apply actions use this same core function.
 """
 
+from .session_readiness import SessionNotReady, navigate, require_session
+
 import time
 import re
 from typing import Dict, Any, Optional
@@ -67,7 +69,8 @@ def _apply_to_job_core(
         print(f"[Core] Applying to: {job_title} at {company} ({job_id})")
         
         # Navigate to job page
-        page.goto(job_url, timeout=30000)
+        navigate(page, job_url)
+        require_session(page)
         page.wait_for_load_state("domcontentloaded", timeout=20000)
         time.sleep(1)
         
@@ -452,6 +455,8 @@ def _apply_to_job_core(
         
         return result
         
+    except SessionNotReady:
+        raise
     except Exception as e:
         print(f"[Core] Error applying to job: {e}")
         result["error"] = str(e)
