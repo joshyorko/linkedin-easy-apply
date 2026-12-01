@@ -11,4 +11,3 @@ FFmpeg (playwright ffmpeg v1013)
 Chrome Headless Shell 159.0.8154.6 (playwright chromium-headless-shell v1255)
   Install location:    <default-cache>/chromium_headless_shell-1255
   Download url:        https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
-
